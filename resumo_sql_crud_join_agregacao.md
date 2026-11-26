@@ -1,0 +1,1259 @@
+# Resumo de SQL: CRUD, JOIN e Agregação (PostgreSQL / Supabase)
+
+Formato de cada tópico: **tópico → pra que serve → exemplo com sintaxe**.
+
+## Índice
+
+1. [CRUD (INSERT, SELECT, UPDATE, DELETE)](#parte-1--crud)
+2. [JOINs](#parte-2--joins)
+3. [Funções de agregação, GROUP BY e HAVING](#parte-3--agregação)
+4. [Extras: apelidos, filtro no JOIN, chave estrangeira](#parte-4--extras)
+5. [Tabelas e INSERTs para testar](#parte-5--tabelas-e-inserts-para-testar)
+
+---
+
+# Parte 1 — CRUD
+
+## DDL × DML (a base)
+
+**Pra que serve:** DDL define a *estrutura* (tabelas); DML trabalha com os *dados* (registros).
+
+- DDL: `CREATE TABLE`, `ALTER TABLE`, `DROP TABLE`
+- DML: `INSERT`, `SELECT`, `UPDATE`, `DELETE`
+
+⚠️ **Pegadinha clássica:** o "C" do CRUD (Create) = `INSERT` (cria *registro*). `CREATE TABLE` é DDL (cria *tabela*).
+
+## INSERT (Create)
+
+**Pra que serve:** inserir novos registros numa tabela.
+
+```sql
+INSERT INTO cliente (nome, email)
+VALUES ('Ana', 'ana@email.com');
+```
+
+- Várias linhas de uma vez: `VALUES (...), (...), (...);`
+- Colunas com `IDENTITY` ou `DEFAULT` (id, ativo, criado_em) **não precisam** ser informadas.
+
+## RETURNING (exclusivo do PostgreSQL)
+
+**Pra que serve:** devolver o registro afetado por INSERT/UPDATE/DELETE.
+
+```sql
+INSERT INTO cliente (nome, email)
+VALUES ('Fernanda', 'fernanda@email.com')
+RETURNING *;
+```
+
+- `RETURNING id_cliente;` devolve só o ID gerado.
+- Vai **no final**, antes do `;`.
+
+## SELECT (Read)
+
+**Pra que serve:** consultar dados.
+
+```sql
+SELECT * FROM cliente;               -- todas as colunas
+SELECT nome, email FROM cliente;     -- projeção (só algumas colunas)
+```
+
+## WHERE
+
+**Pra que serve:** filtrar registros por condição.
+
+```sql
+SELECT * FROM cliente WHERE id_cliente = 1;
+```
+
+- Operadores: `=`, `<>` (diferente), `>`, `<`, `>=`, `<=`
+
+## AND / OR
+
+**Pra que serve:** combinar condições. `AND` = todas verdadeiras; `OR` = pelo menos uma.
+
+```sql
+SELECT * FROM pedido
+WHERE valor >= 100 AND valor <= 500;
+
+SELECT * FROM cliente
+WHERE nome = 'Ana' OR nome = 'Bruno';
+```
+
+## IS NULL / IS NOT NULL
+
+**Pra que serve:** testar valores nulos.
+
+```sql
+SELECT * FROM cliente WHERE telefone IS NULL;
+```
+
+⚠️ **Nunca** `telefone = NULL`. Sempre `IS NULL`.
+
+## ORDER BY
+
+**Pra que serve:** ordenar o resultado.
+
+```sql
+SELECT * FROM pedido ORDER BY valor DESC;   -- decrescente
+SELECT * FROM pedido ORDER BY valor ASC;    -- crescente
+```
+
+## LIMIT
+
+**Pra que serve:** limitar a quantidade de linhas retornadas.
+
+```sql
+SELECT * FROM pedido ORDER BY valor DESC LIMIT 5;
+```
+
+## LIKE e ILIKE
+
+**Pra que serve:** buscar texto por padrão. `%` = zero ou mais caracteres. `ILIKE` (só PostgreSQL) ignora maiúsculas/minúsculas.
+
+```sql
+SELECT * FROM cliente WHERE nome LIKE 'Ana%';
+SELECT * FROM cliente WHERE nome ILIKE 'ana%';
+```
+
+## Ordem de execução lógica de um SELECT
+
+Escrito: `SELECT → FROM → WHERE → ORDER BY → LIMIT`
+Executado: **`FROM → WHERE → SELECT → ORDER BY → LIMIT`**
+
+```sql
+SELECT id_pedido, valor
+FROM pedido
+WHERE valor >= 100
+ORDER BY valor DESC
+LIMIT 5;
+```
+
+## UPDATE
+
+**Pra que serve:** alterar registros existentes.
+
+```sql
+UPDATE cliente
+SET ativo = FALSE
+WHERE id_cliente = 1;
+```
+
+Várias colunas: separe com vírgula no `SET`.
+
+```sql
+UPDATE cliente
+SET nome = 'Ana Silva',
+    email = 'ana.silva@email.com'
+WHERE id_cliente = 1;
+```
+
+- Com RETURNING: `... WHERE id_cliente = 1 RETURNING *;`
+
+⚠️ **UPDATE sem WHERE altera TODOS os registros.**
+✅ **Estratégia segura:** rode um `SELECT` com o mesmo `WHERE` antes, confira quem será afetado, depois rode o `UPDATE`.
+
+## DELETE
+
+**Pra que serve:** excluir registros.
+
+```sql
+DELETE FROM cliente
+WHERE id_cliente = 5;
+```
+
+- Com RETURNING: `... WHERE id_cliente = 5 RETURNING *;`
+
+⚠️ **DELETE sem WHERE apaga TODOS os registros.** Mesma estratégia: `SELECT` antes, `DELETE` depois.
+⚠️ Sintaxe: é `DELETE FROM` (com FROM), diferente do UPDATE.
+
+## Restrições (o banco valida INSERT, UPDATE e DELETE)
+
+| Restrição | O que impede | Exemplo de violação |
+|---|---|---|
+| `NOT NULL` | campo obrigatório vazio | `INSERT INTO cliente (email) VALUES (...)` sem `nome` |
+| `UNIQUE` | valor duplicado | e-mail `ana@email.com` repetido |
+| `CHECK` | valor fora da regra | `valor = -100` com `CHECK (valor >= 0)` |
+| `FOREIGN KEY` | referência a registro inexistente | pedido com `id_cliente = 999` inexistente |
+| `PRIMARY KEY` | chave repetida/nula | id duplicado |
+
+⚠️ As restrições protegem também o **UPDATE** (ex.: `SET valor = -500` viola o CHECK; `SET id_cliente = 999` viola a FK).
+
+## ON DELETE RESTRICT
+
+**Pra que serve:** impedir a exclusão de um registro "pai" que ainda tem "filhos" (preserva a integridade referencial).
+
+```sql
+CONSTRAINT fk_pedido_cliente
+    FOREIGN KEY (id_cliente)
+    REFERENCES cliente(id_cliente)
+    ON DELETE RESTRICT
+```
+
+Resultado: `DELETE FROM cliente WHERE id_cliente = 1;` é **rejeitado** se o cliente tiver pedidos.
+
+## CREATE TABLE (revisão da estrutura usada)
+
+```sql
+CREATE TABLE cliente (
+    id_cliente BIGINT GENERATED BY DEFAULT AS IDENTITY,
+    nome VARCHAR(100) NOT NULL,
+    email VARCHAR(150) NOT NULL,
+    ativo BOOLEAN NOT NULL DEFAULT TRUE,
+    criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT pk_cliente PRIMARY KEY (id_cliente),
+    CONSTRAINT uk_cliente_email UNIQUE (email)
+);
+```
+
+- `GENERATED BY DEFAULT AS IDENTITY` → ID automático
+- `DEFAULT NOW()` → data/hora atual automática
+- `DEFAULT TRUE` → valor padrão booleano
+
+## Integridade × Segurança
+
+- **Integridade:** o dado é *válido*? (restrições)
+- **Segurança/RLS:** *quem pode* ler ou alterar o dado? (autenticação, autorização, Row Level Security)
+
+## Checklist rápido de sintaxe (CRUD)
+
+- Todo comando termina com `;`
+- Strings entre **aspas simples** `'Ana'`
+- `INSERT INTO tabela (colunas) VALUES (valores)`
+- `UPDATE tabela SET coluna = valor WHERE ...`
+- `DELETE FROM tabela WHERE ...`
+- `IS NULL`, nunca `= NULL`
+- Diferente = `<>`
+- `RETURNING` vai no final
+- `WHERE` vem **antes** de `ORDER BY`, que vem **antes** de `LIMIT`
+
+---
+
+# Parte 2 — JOINs
+
+**Dados usados nos exemplos** (todos os resultados saem daqui):
+
+| categoria | |
+|---|---|
+| 1 | Informática |
+| 2 | Móveis |
+| 3 | Papelaria |
+| 4 | Limpeza (**sem produtos, de propósito**) |
+
+| produto | preco | id_categoria |
+|---|---|---|
+| Notebook | 3500 | 1 |
+| Mouse | 80 | 1 |
+| Mesa | 900 | 2 |
+| Cadeira | 600 | 2 |
+| Caneta | 5 | 3 |
+
+## A ideia central
+
+**Pra que serve:** `JOIN` junta linhas de tabelas diferentes usando a chave (PK/FK), pra ver dados relacionados na mesma resposta.
+
+```sql
+SELECT colunas
+FROM tabela1
+JOIN tabela2
+    ON tabela1.chave = tabela2.chave;
+```
+
+- `ON` = condição que liga as tabelas (normalmente **FK = PK**).
+- Sempre junte por **chave**, nunca por nome ou preço.
+
+## INNER JOIN
+
+**Pra que serve:** retorna só as linhas que têm correspondência nas **duas** tabelas.
+
+```sql
+SELECT p.nome AS produto, p.preco, c.nome AS categoria
+FROM produto p
+INNER JOIN categoria c
+    ON p.id_categoria = c.id_categoria;
+```
+
+**Resultado:** 5 linhas (Notebook, Mouse, Mesa, Cadeira, Caneta). **Limpeza não aparece**, porque não tem produto.
+
+- `JOIN` sozinho = `INNER JOIN`.
+
+## LEFT JOIN (LEFT OUTER JOIN)
+
+**Pra que serve:** retorna **todas as linhas da esquerda** (tabela do `FROM`), mais as correspondências da direita. Sem correspondência, a direita vira `NULL`.
+
+```sql
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria;
+```
+
+**Resultado:** 6 linhas. As 5 de antes **mais** `Limpeza | NULL`.
+
+### Padrão anti-junção (cai muito em prova)
+
+**Pra que serve:** achar registros **sem correspondência** (categorias sem produtos, clientes sem pedidos).
+
+```sql
+SELECT c.nome AS categoria
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria
+WHERE p.id_produto IS NULL;
+```
+
+**Resultado:** só `Limpeza`.
+⚠️ Use `IS NULL` numa coluna do lado direito (de preferência a PK).
+
+## RIGHT JOIN (RIGHT OUTER JOIN)
+
+**Pra que serve:** retorna **todas as linhas da direita** + correspondências da esquerda. É o espelho do LEFT.
+
+```sql
+SELECT c.nome AS categoria, p.nome AS produto
+FROM produto p
+RIGHT JOIN categoria c
+    ON p.id_categoria = c.id_categoria;
+```
+
+**Resultado:** idêntico ao LEFT JOIN anterior (porque a ordem das tabelas foi invertida).
+
+- Todo `RIGHT JOIN` pode ser reescrito como `LEFT JOIN` trocando a ordem das tabelas.
+
+## FULL OUTER JOIN
+
+**Pra que serve:** retorna **todas as linhas dos dois lados**, tendo correspondência ou não. O lado sem par vira `NULL`.
+
+```sql
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+FULL OUTER JOIN produto p
+    ON c.id_categoria = p.id_categoria;
+```
+
+**Resultado neste exemplo:** igual ao LEFT (6 linhas), pois todo produto tem categoria (FK `NOT NULL`). A diferença só aparece quando há órfãos **nos dois lados**.
+
+## CROSS JOIN
+
+**Pra que serve:** produto cartesiano: cada linha de A combinada com **todas** as de B. Gera combinações.
+
+```sql
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+CROSS JOIN produto p;
+```
+
+**Resultado:** 4 × 5 = **20 linhas**.
+
+- ⚠️ **Não usa `ON`.**
+- Esquecer o `ON` no relacionamento normal = resultado enorme e errado.
+
+## Tabela-resumo
+
+| Tipo | Retorna |
+|---|---|
+| `INNER JOIN` | só quem tem correspondência nos dois lados |
+| `LEFT JOIN` | **tudo da esquerda** + correspondências da direita |
+| `RIGHT JOIN` | **tudo da direita** + correspondências da esquerda |
+| `FULL OUTER JOIN` | **tudo dos dois lados** |
+| `CROSS JOIN` | todas as combinações (A × B), sem `ON` |
+
+**Aplicado ao exemplo (categoria × produto):**
+
+| Tipo | Linhas | Limpeza aparece? |
+|---|---|---|
+| INNER | 5 | ❌ |
+| LEFT (categoria à esquerda) | 6 | ✅ (com NULL) |
+| RIGHT (categoria à direita) | 6 | ✅ (com NULL) |
+| FULL OUTER | 6 | ✅ (com NULL) |
+| CROSS | 20 | ✅ (combinada com tudo) |
+
+## Apelidos (AS)
+
+**Pra que serve:** encurtar nomes de tabelas e diferenciar colunas com o mesmo nome.
+
+```sql
+SELECT p.nome AS produto, c.nome AS categoria
+FROM produto AS p
+JOIN categoria AS c ON p.id_categoria = c.id_categoria;
+```
+
+- `AS` é opcional no apelido de tabela: `FROM produto p`.
+- Quando as duas tabelas têm `nome`, **qualifique** (`p.nome`) ou dá erro de coluna ambígua.
+
+## JOIN + WHERE + ORDER BY
+
+**Pra que serve:** o JOIN associa, o WHERE filtra, o ORDER BY organiza.
+
+```sql
+SELECT p.nome AS produto, p.preco, c.nome AS categoria
+FROM produto p
+INNER JOIN categoria c
+    ON p.id_categoria = c.id_categoria
+WHERE c.nome = 'Informática'
+  AND p.preco > 100
+ORDER BY p.preco DESC;
+```
+
+**Resultado:** Notebook.
+
+## ON × WHERE no LEFT JOIN (a pegadinha mais perigosa)
+
+**Pra que serve:** entender onde colocar o filtro de uma tabela do lado opcional.
+
+❌ **Errado** (vira INNER JOIN sem você perceber):
+
+```sql
+SELECT c.nome, p.nome
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria
+WHERE p.preco > 100;
+```
+
+O `WHERE` descarta as linhas com `NULL`, então **Limpeza some**.
+
+✅ **Certo** (preserva todas as categorias e só associa produtos > 100):
+
+```sql
+SELECT c.nome, p.nome
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria
+   AND p.preco > 100;
+```
+
+**Regra:** em junção externa, filtro do lado opcional vai no **`ON`**. Alternativa: `WHERE p.preco > 100 OR p.id_produto IS NULL`.
+
+## JOIN com 3 ou mais tabelas
+
+**Pra que serve:** encadear várias relações. Cada `JOIN` tem o seu `ON`.
+
+```sql
+SELECT c.nome AS cliente, p.id_pedido, p.data_pedido,
+       pr.nome AS produto, ip.quantidade
+FROM cliente c
+INNER JOIN pedido p
+    ON c.id_cliente = p.id_cliente
+INNER JOIN item_pedido ip
+    ON p.id_pedido = ip.id_pedido
+INNER JOIN produto pr
+    ON ip.id_produto = pr.id_produto;
+```
+
+## JOIN com chave composta
+
+**Pra que serve:** quando a chave tem mais de uma coluna, **todas** entram no `ON` com `AND`.
+
+```sql
+SELECT *
+FROM tabela_a a
+JOIN tabela_b b
+  ON a.id_pedido = b.id_pedido
+ AND a.id_produto = b.id_produto;
+```
+
+## SELF JOIN
+
+**Pra que serve:** relacionar uma tabela com ela mesma (ex.: funcionário e seu gerente). Os apelidos diferenciam os "dois papéis".
+
+```sql
+SELECT f.nome AS funcionario, g.nome AS gerente
+FROM funcionario f
+LEFT JOIN funcionario g
+    ON f.id_gerente = g.id_funcionario;
+```
+
+- `LEFT` para não perder quem **não tem gerente**.
+
+## USING
+
+**Pra que serve:** atalho quando a coluna de ligação tem o **mesmo nome** nas duas tabelas.
+
+```sql
+SELECT p.nome, c.nome
+FROM produto p
+JOIN categoria c USING (id_categoria);
+```
+
+- `USING` devolve **uma única** coluna de junção.
+- Se os nomes forem diferentes ou a condição for complexa, use `ON`.
+
+## NATURAL JOIN
+
+**Pra que serve:** junta automaticamente por **todas as colunas de mesmo nome**.
+
+```sql
+SELECT * FROM produto NATURAL JOIN categoria;
+```
+
+- ⚠️ Evite: mudou o esquema, mudou a consulta silenciosamente.
+
+## Multiplicidade
+
+Em 1:N, a linha do lado **1** se repete para cada correspondente do lado **N**. Isso é esperado, não é bug.
+
+```
+Informática ──casa com──▶ Notebook   → linha 1: Informática | Notebook
+            ──casa com──▶ Mouse      → linha 2: Informática | Mouse
+```
+
+## Erros comuns (JOIN)
+
+1. **Esquecer o `ON`** (ou usar CROSS sem querer) → combinações demais.
+2. **Coluna ambígua** (`SELECT nome` com duas tabelas que têm `nome`) → qualifique com `p.nome`.
+3. **Filtro no `WHERE` de LEFT JOIN** → vira INNER. Use `ON`.
+4. **Juntar por coluna errada** (nome/preço em vez de PK/FK).
+5. **`COUNT(*)` em LEFT JOIN** → conta linhas vazias.
+
+## Como entender os tipos de JOIN
+
+Pense em duas listas: **esquerda** (tabela do `FROM`) e **direita** (tabela do `JOIN`). O `ON` é o critério de casamento. O que muda entre os tipos é **o que fazer com quem ficou sem par**:
+
+| Tipo | Esquerda sem par | Direita sem par |
+|---|---|---|
+| **INNER** | descarta | descarta |
+| **LEFT** | **mantém** (direita = NULL) | descarta |
+| **RIGHT** | descarta | **mantém** (esquerda = NULL) |
+| **FULL** | **mantém** | **mantém** |
+
+**CROSS** é o diferente: nem olha pra condição, só multiplica tudo.
+
+**Truques pra decidir na prova:**
+
+- "Quero **só** o que se relaciona" → `INNER`
+- "Quero **todos** de A, mesmo sem relação" → `LEFT` com A no `FROM`
+- "Quero **só os sem relação**" → `LEFT` + `WHERE coluna_da_direita IS NULL`
+- "Quero **tudo** de ambos" → `FULL OUTER`
+- "Quero **todas as combinações**" → `CROSS`
+- Viu `RIGHT`? Troque a ordem das tabelas mentalmente e leia como `LEFT`.
+
+**Por que LEFT/RIGHT/FULL dão o mesmo resultado no exemplo:** o único "órfão" é **Limpeza** (do lado da categoria). Todo produto tem categoria (FK `NOT NULL`), então não existe órfão do lado do produto. Se existisse um produto sem categoria, o **FULL** mostraria diferença para o LEFT.
+
+Para ver a diferença na prática (exige `id_categoria` aceitando `NULL`):
+
+```sql
+INSERT INTO produto (nome, preco) VALUES ('Produto órfão', 10.00);
+```
+
+- `LEFT` mostra `Limpeza | NULL`, sem o órfão.
+- `RIGHT` mostra `NULL | Produto órfão`, sem Limpeza.
+- `FULL` mostra os dois.
+
+## Como o ON funciona (o "casamento")
+
+O `ON` é uma pergunta que o banco faz para **cada par possível** de linhas: "essas duas linhas combinam?". Se sim, o par vira uma linha do resultado.
+
+Para a categoria **Informática** (`id_categoria = 1`):
+
+| produto | `p.id_categoria` | `1 = p.id_categoria`? | vira linha? |
+|---|---:|---|---|
+| Notebook | 1 | sim | ✅ |
+| Mouse | 1 | sim | ✅ |
+| Mesa | 2 | não | ❌ |
+| Cadeira | 2 | não | ❌ |
+| Caneta | 3 | não | ❌ |
+
+Condições extras no `ON` com `AND`: o par só vira linha se **todas** forem verdadeiras.
+
+| Onde | O que acontece (num LEFT JOIN) |
+|---|---|
+| `ON ... AND p.preco > 100` | decide **quais produtos casam**. A categoria sem par continua aparecendo, com `NULL`. |
+| `WHERE p.preco > 100` | filtra **depois** do JOIN. Linhas com `NULL` somem, e o LEFT vira INNER. |
+
+No INNER JOIN, `ON` e `WHERE` dão o mesmo resultado.
+
+---
+
+# Parte 3 — Agregação
+
+**Tabela dos exemplos** (`produto_agregacao`, 10 linhas):
+
+| Categoria | Produtos (preço / estoque) |
+|---|---|
+| Informática | Notebook 3500/5, Mouse 80/20, Teclado 150/15, Monitor 1200/8 |
+| Móveis | Cadeira 600/10, Mesa 900/4, Armário 1500/3 |
+| Papelaria | Caneta 5/100, Caderno 25/50, Borracha 3/80 |
+
+## O que é agregação
+
+**Pra que serve:** pegar vários valores e produzir **um resultado resumido**. Para `100, 200, 300, 400`: quantidade 4, soma 1000, média 250, menor 100, maior 400.
+
+As 5 fundamentais: `COUNT()`, `SUM()`, `AVG()`, `MIN()`, `MAX()`.
+
+## COUNT()
+
+**Pra que serve:** contar.
+
+```sql
+SELECT COUNT(*) AS total_produtos FROM produto_agregacao;   -- 10
+
+SELECT COUNT(*) AS total_informatica
+FROM produto_agregacao
+WHERE categoria = 'Informática';                            -- 4
+```
+
+O `WHERE` filtra **antes** de contar.
+
+| Expressão | Comportamento |
+|---|---|
+| `COUNT(*)` | conta **todas as linhas** |
+| `COUNT(preco)` | conta valores **não nulos** |
+| `COUNT(DISTINCT categoria)` | conta valores **distintos** não nulos |
+
+```sql
+SELECT COUNT(DISTINCT categoria) AS total_categorias FROM produto_agregacao;  -- 3
+```
+
+## SUM()
+
+**Pra que serve:** somar. Aceita **expressões**.
+
+```sql
+SELECT SUM(estoque) AS total_unidades FROM produto_agregacao;   -- 295
+
+SELECT SUM(preco * estoque) AS valor_total_estoque
+FROM produto_agregacao;                                         -- 47040.00
+```
+
+`preço × quantidade` = valor em estoque (a preço de venda, não é custo nem lucro).
+
+### O que o SUM faz, passo a passo
+
+Pega o valor de `estoque` de **cada linha** considerada e vai acumulando:
+
+| nome | estoque | acumulado |
+|---|---:|---:|
+| Notebook | 5 | 5 |
+| Mouse | 20 | 25 |
+| Teclado | 15 | 40 |
+| Monitor | 8 | 48 |
+| Cadeira | 10 | 58 |
+| Mesa | 4 | 62 |
+| Armário | 3 | 65 |
+| Caneta | 100 | 165 |
+| Caderno | 50 | 215 |
+| Borracha | 80 | 295 |
+
+- Com filtro: `WHERE categoria = 'Informática'` → 5 + 20 + 15 + 8 = **48**.
+- Por grupo: `GROUP BY categoria` → Informática 48, Móveis 17, Papelaria 230.
+- Ignora `NULL`. Sem nenhuma linha, devolve `NULL` (não 0): use `COALESCE(SUM(estoque), 0)`.
+- `COUNT(*)` **conta linhas** (10); `SUM(estoque)` **soma os valores** (295).
+
+## AVG()
+
+**Pra que serve:** média aritmética (soma ÷ quantidade).
+
+```sql
+SELECT AVG(preco) AS preco_medio FROM produto_agregacao;           -- 796.30
+SELECT ROUND(AVG(preco), 2) AS preco_medio FROM produto_agregacao; -- arredondado
+```
+
+Com filtro `WHERE categoria = 'Informática'` → 1232.50.
+
+### Média simples × ponderada
+
+A (preço 100, qtd 1) e B (preço 200, qtd 9): média simples = 150, **ponderada = 190**.
+
+```sql
+SELECT SUM(preco * estoque) / NULLIF(SUM(estoque), 0) AS preco_medio_ponderado
+FROM produto_agregacao;
+```
+
+`NULLIF(x, 0)` devolve `NULL` se x for 0, evitando divisão por zero.
+
+## MIN() e MAX()
+
+**Pra que serve:** menor e maior valor (funcionam também com datas e textos).
+
+```sql
+SELECT MIN(preco) AS menor_preco, MAX(preco) AS maior_preco
+FROM produto_agregacao;                                    -- 3.00 e 3500.00
+```
+
+⚠️ `MIN`/`MAX` devolvem o **valor**, não o produto. Para saber **qual produto**:
+
+```sql
+-- uma linha só (com empate, mostra apenas um)
+SELECT nome, preco FROM produto_agregacao ORDER BY preco ASC LIMIT 1;
+
+-- preserva todos os empates
+SELECT nome, preco
+FROM produto_agregacao
+WHERE preco = (SELECT MIN(preco) FROM produto_agregacao);
+```
+
+## Várias agregações juntas
+
+```sql
+SELECT
+    COUNT(*) AS quantidade_produtos,
+    SUM(estoque) AS unidades_estoque,
+    ROUND(AVG(preco), 2) AS preco_medio,
+    MIN(preco) AS menor_preco,
+    MAX(preco) AS maior_preco,
+    SUM(preco * estoque) AS valor_estoque
+FROM produto_agregacao;
+```
+
+Sem `GROUP BY`, o resultado é **um único grupo** (a tabela toda ou o conjunto filtrado).
+
+## GROUP BY
+
+**Pra que serve:** juntar linhas com valores iguais e aplicar a agregação **em cada grupo** (1 linha de resultado por grupo).
+
+```sql
+SELECT categoria, COUNT(*) AS total_produtos
+FROM produto_agregacao
+GROUP BY categoria;
+```
+
+→ Informática 4, Móveis 3, Papelaria 3. A ordem **não é garantida** sem `ORDER BY`.
+
+```sql
+SELECT categoria,
+       COUNT(*) AS total_produtos,
+       SUM(estoque) AS unidades,
+       ROUND(AVG(preco), 2) AS preco_medio,
+       MIN(preco) AS menor_preco,
+       MAX(preco) AS maior_preco
+FROM produto_agregacao
+GROUP BY categoria
+ORDER BY categoria;
+```
+
+Médias por categoria: Informática 1232.50, Móveis 1000.00, Papelaria 11.00.
+
+### ⚠️ A regra do GROUP BY
+
+Coluna no `SELECT` que **não** está dentro de função agregadora **tem que estar no `GROUP BY`**.
+
+```sql
+-- ERRO: nome não está agrupado nem agregado
+SELECT categoria, nome, COUNT(*)
+FROM produto_agregacao
+GROUP BY categoria;
+```
+
+Três saídas: remover `nome`, agregá-lo (ex.: `STRING_AGG`), ou colocá-lo no `GROUP BY`:
+
+```sql
+GROUP BY categoria, nome   -- muda a granularidade: 1 linha por categoria+nome
+```
+
+### Agrupar por mais de uma coluna
+
+```sql
+SELECT categoria, estoque, COUNT(*)
+FROM produto_agregacao
+GROUP BY categoria, estoque
+ORDER BY categoria, estoque;
+```
+
+Cada **combinação distinta** forma um grupo.
+
+## HAVING
+
+**Pra que serve:** filtrar **grupos** depois da agregação.
+
+```sql
+SELECT categoria, COUNT(*) AS total_produtos
+FROM produto_agregacao
+GROUP BY categoria
+HAVING COUNT(*) > 3;            -- só Informática (4)
+```
+
+| `WHERE` | `HAVING` |
+|---|---|
+| filtra **linhas** antes do agrupamento | filtra **grupos** depois |
+| não aceita agregação | aceita `COUNT`, `SUM`, `AVG`... |
+| funciona sem `GROUP BY` | normalmente acompanha `GROUP BY` |
+
+**Os dois juntos** (produtos > R$100, categorias com pelo menos 2 deles):
+
+```sql
+SELECT categoria, COUNT(*) AS total_produtos
+FROM produto_agregacao
+WHERE preco > 100
+GROUP BY categoria
+HAVING COUNT(*) >= 2;
+```
+
+**Média acima de 500:**
+
+```sql
+SELECT categoria, ROUND(AVG(preco), 2) AS preco_medio
+FROM produto_agregacao
+GROUP BY categoria
+HAVING AVG(preco) > 500
+ORDER BY preco_medio DESC;      -- Informática 1232.50, Móveis 1000.00
+```
+
+## STRING_AGG() e ARRAY_AGG()
+
+**Pra que serve:** juntar valores de várias linhas em **uma string** (`STRING_AGG`) ou em um **array** (`ARRAY_AGG`).
+
+```sql
+SELECT categoria,
+       STRING_AGG(nome, ', ' ORDER BY nome) AS produtos
+FROM produto_agregacao
+GROUP BY categoria;
+-- Informática | Monitor, Mouse, Notebook, Teclado
+
+SELECT categoria, ARRAY_AGG(nome ORDER BY nome) AS produtos
+FROM produto_agregacao
+GROUP BY categoria;
+-- {Monitor,Mouse,Notebook,Teclado}
+```
+
+`STRING_AGG(coluna, 'separador' ORDER BY ...)`: o separador é o **2º argumento**.
+
+## BOOL_AND() e BOOL_OR()
+
+**Pra que serve:** `BOOL_AND` é verdadeiro se **todos** os valores forem verdadeiros; `BOOL_OR` se **pelo menos um** for.
+
+```sql
+SELECT categoria,
+       BOOL_AND(estoque > 0) AS todos_com_estoque,
+       BOOL_OR(estoque = 0)  AS algum_sem_estoque
+FROM produto_agregacao
+GROUP BY categoria;
+```
+
+## Outras (só reconhecer)
+
+`STDDEV_SAMP()` desvio padrão, `VAR_SAMP()` variância, `CORR()` correlação, `JSON_AGG()` / `JSONB_AGG()` agregam em JSON, `JSON_OBJECT_AGG()`, `BIT_AND()`, `BIT_OR()`.
+
+## Tratamento de NULL
+
+- `SUM`, `AVG`, `MIN`, `MAX` e `COUNT(coluna)` **ignoram `NULL`**.
+- `COUNT(*)` conta todas as linhas.
+- Sem nenhuma linha de entrada: `COUNT` retorna **0**; as outras retornam **`NULL`**.
+
+```sql
+SELECT COUNT(*) AS total, SUM(estoque) AS estoque_total
+FROM produto_agregacao
+WHERE categoria = 'Categoria Inexistente';     -- total = 0, estoque_total = NULL
+```
+
+### COALESCE()
+
+**Pra que serve:** trocar `NULL` por um valor padrão (retorna o primeiro argumento não nulo). **Não é agregação.**
+
+```sql
+SELECT COALESCE(SUM(estoque), 0) AS estoque_total
+FROM produto_agregacao
+WHERE categoria = 'Categoria Inexistente';     -- 0
+```
+
+## FILTER
+
+**Pra que serve:** agregação **condicional**, vários indicadores numa linha sem várias consultas.
+
+```sql
+SELECT
+    COUNT(*) AS total_produtos,
+    COUNT(*) FILTER (WHERE preco > 1000) AS produtos_caros,
+    COUNT(*) FILTER (WHERE estoque < 10) AS estoque_baixo
+FROM produto_agregacao;                        -- 10 | 3 | 4
+```
+
+Sintaxe: `FUNCAO(...) FILTER (WHERE condição)`.
+
+```sql
+SELECT SUM(estoque) AS estoque_total,
+       SUM(estoque) FILTER (WHERE categoria = 'Informática') AS estoque_informatica
+FROM produto_agregacao;                        -- 295 | 48
+```
+
+## DISTINCT dentro da agregação
+
+```sql
+SELECT COUNT(categoria) AS ocorrencias,
+       COUNT(DISTINCT categoria) AS categorias_distintas
+FROM produto_agregacao;                        -- 10 | 3
+```
+
+## GROUP BY + JOIN
+
+**Pra que serve:** agregar dados de tabelas relacionadas.
+
+**Só categorias que têm produtos** (INNER):
+
+```sql
+SELECT c.id_categoria, c.nome AS categoria, COUNT(*) AS total_produtos
+FROM categoria c
+INNER JOIN produto p ON p.id_categoria = c.id_categoria
+GROUP BY c.id_categoria, c.nome
+ORDER BY c.nome;
+```
+
+**Incluindo categorias vazias** (LEFT):
+
+```sql
+SELECT c.id_categoria, c.nome AS categoria,
+       COUNT(p.id_produto) AS total_produtos
+FROM categoria c
+LEFT JOIN produto p ON p.id_categoria = c.id_categoria
+GROUP BY c.id_categoria, c.nome
+ORDER BY c.nome;
+```
+
+⚠️ **Por que não `COUNT(*)` no LEFT JOIN?** A categoria vazia ainda gera **1 linha** (com `NULL` no lado do produto). `COUNT(*)` conta 1 (errado); `COUNT(p.id_produto)` ignora o `NULL` e dá 0 (certo).
+
+**Vários indicadores:**
+
+```sql
+SELECT c.id_categoria, c.nome AS categoria,
+       COUNT(p.id_produto) AS produtos,
+       COALESCE(SUM(p.estoque), 0) AS unidades,
+       ROUND(AVG(p.preco), 2) AS preco_medio,
+       COALESCE(SUM(p.preco * p.estoque), 0) AS valor_estoque
+FROM categoria c
+LEFT JOIN produto p ON p.id_categoria = c.id_categoria
+GROUP BY c.id_categoria, c.nome
+ORDER BY c.nome;
+```
+
+`AVG` fica `NULL` nas categorias vazias de propósito ("não existe média"). Trocar por 0 é decisão de significado, não só técnica.
+
+## Ordem lógica de execução (cai muito)
+
+```
+FROM → JOIN/ON → WHERE → GROUP BY → HAVING → SELECT → DISTINCT → ORDER BY → LIMIT/OFFSET
+```
+
+Exemplo completo:
+
+```sql
+SELECT categoria, COUNT(*) AS quantidade
+FROM produto_agregacao
+WHERE preco > 100
+GROUP BY categoria
+HAVING COUNT(*) >= 2
+ORDER BY quantidade DESC
+LIMIT 5;
+```
+
+Leitura: pega as linhas → mantém preço > 100 → agrupa por categoria → mantém grupos com ≥ 2 → calcula o SELECT → ordena → limita a 5.
+
+É uma ordem **conceitual**; o otimizador pode executar em outra ordem física sem mudar o resultado.
+
+## Datas e relatórios
+
+```sql
+SELECT DATE_TRUNC('month', data_pedido)::date AS mes,
+       COUNT(*) AS pedidos,
+       SUM(valor_total) AS faturamento
+FROM pedido
+GROUP BY DATE_TRUNC('month', data_pedido)
+ORDER BY mes;
+
+SELECT EXTRACT(YEAR FROM data_pedido) AS ano, COUNT(*) AS pedidos
+FROM pedido
+GROUP BY EXTRACT(YEAR FROM data_pedido)
+ORDER BY ano;
+```
+
+Agrupe pela **mesma expressão** que exibe (ou use subconsulta/CTE).
+
+## Erros comuns (agregação)
+
+1. **Coluna no SELECT sem estar no GROUP BY** nem agregada → erro.
+2. **Agregação no WHERE** (`WHERE COUNT(*) > 3`) → erro. Use `HAVING`.
+3. **Confundir** `COUNT(*)`, `COUNT(coluna)` e `COUNT(DISTINCT coluna)`. Em junção externa, conte a **chave do lado opcional**.
+4. **Média das médias**: errada se os grupos têm tamanhos diferentes. Use soma total ÷ quantidade total (ou média ponderada).
+5. **Divisão inteira**: pode cortar casas decimais. Converta: `SUM(estoque)::numeric / NULLIF(COUNT(*), 0)`.
+6. **Ignorar NULL**: média ignora `NULL`, não trata como zero.
+7. **Granularidade errada**: antes de escrever, pergunte "cada linha do resultado representa o quê?".
+
+## Boas práticas
+
+- Filtre cedo com `WHERE` quando o filtro é de linha.
+- Dinheiro: use `NUMERIC` (evita imprecisão de ponto flutuante).
+- Dê **alias** significativo às métricas.
+- `EXPLAIN` / `EXPLAIN ANALYZE` mostram o plano da consulta.
+- Relatórios caros e frequentes: views, views materializadas ou tabelas de resumo.
+
+## Cola rápida pra prova
+
+| Pergunta | Use |
+|---|---|
+| Quantas linhas? | `COUNT(*)` |
+| Quantos valores distintos? | `COUNT(DISTINCT col)` |
+| Total / média / extremos | `SUM` / `AVG` / `MIN`, `MAX` |
+| Por grupo | `GROUP BY` |
+| Filtrar **linhas** | `WHERE` |
+| Filtrar **grupos** | `HAVING` |
+| Contar com condição, numa linha | `COUNT(*) FILTER (WHERE ...)` |
+| Nomes numa string por grupo | `STRING_AGG(nome, ', ' ORDER BY nome)` |
+| `NULL` → 0 | `COALESCE(SUM(x), 0)` |
+| Evitar divisão por zero | `NULLIF(x, 0)` |
+| Contar incluindo vazios | `LEFT JOIN` + `COUNT(p.id)` |
+
+**Conferências rápidas dos resultados** (com os dados da tabela):
+
+- Valor do estoque por categoria: Informática 30950.00, Móveis 14100.00, Papelaria 1990.00. Com `HAVING SUM(preco * estoque) > 10000`, ficam **Informática e Móveis**.
+- Com `WHERE preco > 100`, Papelaria some (nenhum produto passa), e Informática e Móveis aparecem com 3 cada.
+
+---
+
+# Parte 4 — Extras
+
+## Apelido de coluna com AS
+
+`AS` define um **apelido** para a coluna do resultado. Muda só o nome exibido, não o dado.
+
+```sql
+SELECT SUM(estoque) AS total_unidades
+FROM produto_agregacao;
+```
+
+Sem o `AS`, o Supabase mostra `sum`. Com ele, `total_unidades`.
+
+- **Sem espaços:** use `_`. Com espaço ou acento precisa de aspas duplas: `AS "Total de unidades"`.
+- **Aspas simples não servem para alias** (são para valores de texto).
+- O `AS` é opcional na coluna, mas escrevê-lo deixa a leitura mais clara.
+
+**Onde o alias da coluna pode ser usado:**
+
+| Cláusula | Enxerga o alias? |
+|---|---|
+| `ORDER BY` | ✅ sim |
+| `WHERE` | ❌ não |
+| `HAVING` | ❌ não (repita a expressão) |
+| `GROUP BY` | em geral não: use a coluna ou expressão original |
+
+```sql
+-- funciona: ORDER BY usa o alias
+SELECT categoria, SUM(estoque) AS unidades
+FROM produto_agregacao
+GROUP BY categoria
+ORDER BY unidades DESC;
+
+-- HAVING: repita a expressão
+SELECT categoria, SUM(estoque) AS unidades
+FROM produto_agregacao
+GROUP BY categoria
+HAVING SUM(estoque) > 100;
+```
+
+## Apelido de tabela (FROM / JOIN)
+
+`FROM categoria c` **não** são duas tabelas: é a tabela `categoria` com o apelido `c`. Dali em diante use `c.nome`, `c.id_categoria`...
+
+```sql
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+INNER JOIN produto p
+    ON c.id_categoria = p.id_categoria;
+```
+
+| O que | Sintaxe | Onde |
+|---|---|---|
+| apelido de **tabela** | `categoria c` ou `categoria AS c` | `FROM` / `JOIN` |
+| usar o apelido | `c.nome` | qualquer cláusula |
+| apelido de **coluna** | `c.nome AS categoria` | `SELECT` |
+
+- A letra pode ser **qualquer uma** (`FROM produto g` também funciona). Usar a inicial da tabela facilita a leitura.
+- Cada tabela do JOIN precisa de um apelido **diferente**.
+- Depois de criar o apelido, use **só o apelido**: com `FROM categoria c`, escrever `categoria.nome` dá erro.
+- Numa consulta de uma tabela só, o apelido nem é necessário.
+
+## Filtrar por nome específico num JOIN
+
+O `WHERE` vem **depois** do JOIN. Dá também pra filtrar dentro do `ON` com `AND`.
+
+```sql
+-- todos os produtos da categoria Informática
+SELECT g.nome AS categoria, p.nome AS produto
+FROM categoria g
+INNER JOIN produto p
+    ON g.id_categoria = p.id_categoria
+WHERE g.nome = 'Informática';
+
+-- um produto específico (e de qual categoria é)
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+INNER JOIN produto p
+    ON c.id_categoria = p.id_categoria
+WHERE p.nome = 'Mouse';
+
+-- dois filtros juntos
+WHERE g.nome = 'Informática'
+  AND p.preco > 100;
+```
+
+- No `WHERE`, `g.nome` é o nome da **categoria** (apelido `g`); `p.nome` é o do **produto**.
+
+**Num LEFT JOIN** a diferença entre `ON` e `WHERE` aparece:
+
+```sql
+-- filtro no ON: todas as categorias aparecem, só o Mouse "casa"
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria
+   AND p.nome = 'Mouse';
+-- Informática | Mouse ; Móveis | NULL ; Papelaria | NULL ; Limpeza | NULL
+
+-- filtro no WHERE: descarta tudo que não é Mouse (vira INNER)
+SELECT c.nome AS categoria, p.nome AS produto
+FROM categoria c
+LEFT JOIN produto p
+    ON c.id_categoria = p.id_categoria
+WHERE p.nome = 'Mouse';
+-- Informática | Mouse
+```
+
+Para ignorar maiúsculas/minúsculas: `ILIKE 'mouse'`.
+
+## Chave estrangeira: `REFERENCES` inline × `CONSTRAINT ... FOREIGN KEY`
+
+Os dois criam **exatamente a mesma FK**. A diferença é de escrita e de poder.
+
+**Inline (na própria coluna):**
+
+```sql
+CREATE TABLE produto (
+    id_produto BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL,
+    id_categoria BIGINT NOT NULL REFERENCES categoria(id_categoria)
+);
+```
+
+Ordem: **nome da coluna, tipo, restrições, `REFERENCES tabela(coluna)`**. Erro comum: esquecer o **tipo**.
+
+**Com `CONSTRAINT` (como na aula):**
+
+```sql
+CREATE TABLE produto (
+    id_produto BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL,
+    id_categoria BIGINT NOT NULL,
+
+    CONSTRAINT fk_produto_categoria
+        FOREIGN KEY (id_categoria)
+        REFERENCES categoria(id_categoria)
+);
+```
+
+| | Inline (`REFERENCES`) | `CONSTRAINT ... FOREIGN KEY` |
+|---|---|---|
+| Onde escreve | na linha da coluna | depois de todas as colunas |
+| Nome da restrição | automático (`produto_id_categoria_fkey`) | você escolhe |
+| Chave composta (2+ colunas) | ❌ não dá | ✅ dá |
+
+- Dar nome serve para mensagens de erro e para apagar depois: `ALTER TABLE produto DROP CONSTRAINT fk_produto_categoria;`
+- Chave composta: `FOREIGN KEY (id_pedido, id_produto) REFERENCES item_pedido(id_pedido, id_produto)`
+- `ON DELETE RESTRICT` funciona nas duas formas.
+- Dá pra adicionar depois:
+
+```sql
+ALTER TABLE produto
+    ADD CONSTRAINT fk_produto_categoria
+    FOREIGN KEY (id_categoria)
+    REFERENCES categoria(id_categoria);
+```
+
+Regras: a coluna da FK precisa ter o **mesmo tipo** da coluna referenciada, e a coluna referenciada precisa ser **PK ou UNIQUE**.
+
+## Erros de sintaxe comuns no CREATE TABLE
+
+- **Vírgula sobrando** depois da última coluna.
+- **Faltou vírgula** entre uma coluna e a próxima.
+- **FK sem tipo** (`id_categoria REFERENCES ...`): falta `BIGINT`/`INTEGER`.
+- `preco BIGINT` não guarda centavos: use `NUMERIC(10,2)`.
+- `CHECK (preco > 0)` proíbe preço 0; na aula é `>= 0`.
+
+---
+
+# Parte 5 — Tabelas e INSERTs para testar
+
+Rode **cada bloco uma única vez** (se rodar o `INSERT` duas vezes, os dados duplicam).
+
+## Bloco 1: agregação (tabela única)
+
+```sql
+CREATE TABLE produto_agregacao (
+    id_produto BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL,
+    categoria VARCHAR(50) NOT NULL,
+    preco NUMERIC(10,2) NOT NULL CHECK (preco >= 0),
+    estoque INTEGER NOT NULL DEFAULT 0 CHECK (estoque >= 0)
+);
+
+INSERT INTO produto_agregacao (nome, categoria, preco, estoque)
+VALUES
+('Notebook', 'Informática', 3500.00, 5),
+('Mouse', 'Informática', 80.00, 20),
+('Teclado', 'Informática', 150.00, 15),
+('Monitor', 'Informática', 1200.00, 8),
+('Cadeira', 'Móveis', 600.00, 10),
+('Mesa', 'Móveis', 900.00, 4),
+('Armário', 'Móveis', 1500.00, 3),
+('Caneta', 'Papelaria', 5.00, 100),
+('Caderno', 'Papelaria', 25.00, 50),
+('Borracha', 'Papelaria', 3.00, 80);
+```
+
+## Bloco 2: normalizado (para JOIN)
+
+```sql
+CREATE TABLE categoria (
+    id_categoria BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL
+);
+
+CREATE TABLE produto (
+    id_produto BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nome VARCHAR(100) NOT NULL,
+    preco NUMERIC(10,2) NOT NULL CHECK (preco >= 0),
+    estoque INTEGER NOT NULL DEFAULT 0 CHECK (estoque >= 0),
+    id_categoria BIGINT NOT NULL,
+    CONSTRAINT fk_produto_categoria
+        FOREIGN KEY (id_categoria)
+        REFERENCES categoria(id_categoria)
+);
+
+INSERT INTO categoria (nome)
+VALUES ('Informática'), ('Móveis'), ('Papelaria'), ('Limpeza');
+
+INSERT INTO produto (nome, preco, estoque, id_categoria)
+VALUES
+('Notebook', 3500.00, 5,   (SELECT id_categoria FROM categoria WHERE nome = 'Informática')),
+('Mouse',      80.00, 20,  (SELECT id_categoria FROM categoria WHERE nome = 'Informática')),
+('Teclado',   150.00, 15,  (SELECT id_categoria FROM categoria WHERE nome = 'Informática')),
+('Monitor',  1200.00, 8,   (SELECT id_categoria FROM categoria WHERE nome = 'Informática')),
+('Cadeira',   600.00, 10,  (SELECT id_categoria FROM categoria WHERE nome = 'Móveis')),
+('Mesa',      900.00, 4,   (SELECT id_categoria FROM categoria WHERE nome = 'Móveis')),
+('Armário',  1500.00, 3,   (SELECT id_categoria FROM categoria WHERE nome = 'Móveis')),
+('Caneta',      5.00, 100, (SELECT id_categoria FROM categoria WHERE nome = 'Papelaria')),
+('Caderno',    25.00, 50,  (SELECT id_categoria FROM categoria WHERE nome = 'Papelaria')),
+('Borracha',    3.00, 80,  (SELECT id_categoria FROM categoria WHERE nome = 'Papelaria'));
+```
+
+A categoria **Limpeza** fica sem produtos de propósito, para testar `LEFT JOIN` e anti-junção. Os `SELECT` dentro do `INSERT` buscam o id pelo nome, então não dependem de os ids serem 1, 2, 3.
+
+## Conferência (rode uma por vez)
+
+```sql
+SELECT COUNT(*), SUM(estoque), SUM(preco * estoque)
+FROM produto_agregacao;
+-- 10 | 295 | 47040.00
+```
+
+```sql
+SELECT c.nome AS categoria, COUNT(p.id_produto) AS total_produtos
+FROM categoria c
+LEFT JOIN produto p ON p.id_categoria = c.id_categoria
+GROUP BY c.id_categoria, c.nome
+ORDER BY c.nome;
+-- Informática 4, Limpeza 0, Móveis 3, Papelaria 3
+```
+
+## Dicas para testar no Supabase
+
+- O **SQL Editor mostra só o resultado da última consulta** quando você roda várias juntas. Selecione apenas a que quer testar antes de clicar em **Run**, ou junte os resultados numa consulta só.
+- Nas consultas de agregação use `produto_agregacao`; nas de JOIN use `categoria` e `produto`.
+- Se rodou o `INSERT` duas vezes e os números dobraram: `TRUNCATE TABLE produto_agregacao RESTART IDENTITY;` (apaga **todos** os registros da tabela, então use só em tabela de teste) e insira de novo uma única vez.
+- Para testar o `FULL OUTER JOIN` de verdade, deixe `id_categoria` aceitando `NULL` e insira um produto sem categoria.
